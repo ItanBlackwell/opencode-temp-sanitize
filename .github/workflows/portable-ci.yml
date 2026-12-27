@@ -45,6 +45,16 @@ jobs:
           Expand-Archive -LiteralPath $zip.FullName -DestinationPath smoke
           & ./tests/installer-smoke.ps1 -PackageRoot (Resolve-Path smoke/Temp-Sanitize).Path
           & ./tests/rune-installer-smoke.ps1 -PackageRoot (Resolve-Path smoke/Temp-Sanitize).Path
+      - name: Native HTTP smoke against OpenCode 2.6.0
+        shell: powershell
+        run: |
+          New-Item -ItemType Directory -Path host260 | Out-Null
+          npm pack @opencode/cli-windows-x64@2.6.0 --pack-destination host260
+          if($LASTEXITCODE){throw 'OpenCode host package download failed'}
+          tar -xf host260/opencode-cli-windows-x64-2.6.0.tgz -C host260
+          if($LASTEXITCODE){throw 'OpenCode host package extraction failed'}
+          python tests/live-rune-host.py host260/package/bin/opencode.exe
+          if($LASTEXITCODE){throw 'OpenCode 2.6.0 HTTP smoke failed'}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Temp-Sanitize-test-build

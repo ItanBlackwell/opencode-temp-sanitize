@@ -3,7 +3,7 @@ const plugin=require("@opencode/plugin");
 const ui=require("@opencode/ui");
 const bridge=require("./bridge-token");
 const version=require("./version");
-const {createModel,display,stored,numeric}=require("./model");
+const {createModel,display,stored,numeric,createRpc}=require("./model");
 const PAGE="temporary-files";
 module.exports=plugin.defineWindow(ctx=>{
   const server=ctx.GetService("Server"),layout=ctx.GetService("Layout"),i18n=ctx.GetService("I18n");
@@ -17,11 +17,7 @@ module.exports=plugin.defineWindow(ctx=>{
   const label=k=>t(labels[k]||k);
   const editors=Object.fromEntries(numeric.map(k=>[k,ctx.CreateEditor("")]));
   let filling=false,disposed=false,timer=null;
-  async function rpc(method,input){
-    const response=await server.RpcAsync("temp-sanitize-native",method,{...input,token:bridge.token},{server:"local",directory:bridge.directory,timeout:90});
-    if(!response?.ok||response.json?.output===undefined)throw Error("RPC");
-    return response.json.output;
-  }
+  const rpc=createRpc(server,bridge);
   const model=createModel({rpc,version,changed:()=>changed.Fire(),onPolicy:p=>{
     filling=true;
     try{for(const k of numeric)editors[k].SetText(display(k,p[k]));}
@@ -86,8 +82,11 @@ module.exports=plugin.defineWindow(ctx=>{
   }
   function render(view,props){
     const nodes=[];
-    if(s.error)nodes.push(ui.row({w:"full",wrap:true,align:"center",gap:8},[ui.text(t(s.error),{color:"status-danger",wrap:true}),button(view,"common.retry",model.load,s.busy)]));
-    if(!s.policy){if(!s.error)nodes.push(ui.loader({}));return ui.col({w:"full",gap:10},nodes);}
+    if(s.error){
+      nodes.push(ui.row({w:"full",wrap:true,align:"center",gap:8},[ui.text(t(s.error),{color:"status-danger",wrap:true}),button(view,"common.retry",()=>s.ready?model.poll(true):model.load(),s.busy)]));
+      if(s.diagnostic)nodes.push(ui.text(s.diagnostic,weak));
+    }
+    if(!s.ready||!s.policy){if(!s.error)nodes.push(ui.loader({}));return ui.col({w:"full",gap:10},nodes);}
     if(model.dirty())nodes.push(ui.row({w:"full",wrap:true,align:"center",gap:8},[ui.text(t("unsaved"),{color:"text-weak"}),button(view,"common.cancel",model.cancel,s.busy),button(view,"common.save",model.save,s.busy||!model.valid(),"contrast")]));
     nodes.push(section("policy",["enabled","showIndicator","retentionDays"].map(k=>policyRow(view,k))));
     const storage=[setting(t("scanned"),s.inventory?.id?size(s.inventory.bytes)+" · "+metric("fileCount",s.inventory.files)+" · "+metric("warnings",s.inventory.errors):"—",button(view,"scan",model.scan,s.busy))];
@@ -131,7 +130,8 @@ module.exports=plugin.defineWindow(ctx=>{
       ui.box({w:32,h:32,pin:{left:0,top:0},center:true},[ui.icon("sanitize",{size:26})])
     ])]);
   })});
-  function schedule(){if(!disposed)timer=task.delay(5,async()=>{timer=null;if(!s.saved)await model.load();else await model.poll();schedule();});}
+  function schedule(){if(!disposed)timer=task.delay(5,()=>{timer=null;return refresh();});}
+  async function refresh(){try{if(!s.ready)await model.load();else await model.poll();}finally{schedule();}}
   ctx.Disposing.Connect(()=>{disposed=true;model.dispose();if(timer!==null)try{task.cancel(timer);}catch{}});
-  task.spawn(async()=>{await model.load();schedule();});
+  task.spawn(()=>refresh());
 });

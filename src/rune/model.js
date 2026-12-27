@@ -10,14 +10,41 @@ const stored=(k,value)=>{
   const n=Number(value),v=k==="maxBytes"?Math.round(n*GIB):n;
   return Number.isSafeInteger(v)&&v>0&&v<=max(k)?v:null;
 };
+// Only stable method/error codes are shown in the UI. No server response text,
+// file paths, tokens, or other private data are copied into diagnostics.
+const errorCodes=["rpc.unavailable","rpc.method_not_found","rpc.invalid_input","rpc.invalid_output","rpc.internal","operation_failed","bridge_unauthorized","service_starting","UnauthorizedError"];
+const rpcFailure=(method,code,status)=>{
+  const error=Error("RPC");
+  error.diagnostic=method+" / "+code+(Number.isInteger(status)&&status>=100&&status<=599?" / HTTP "+status:"");
+  return error;
+};
+function createRpc(server,bridge){
+  return async(method,input)=>{
+    let response;
+    try{
+      response=await server.RpcAsync("temp-sanitize-native",method,{token:bridge.token,...input},{server:"local",directory:bridge.directory,timeout:90});
+    }catch{throw rpcFailure(method,"transport");}
+    if(!response?.ok){
+      const code=response?.json?.type||response?.json?.code||response?.json?._tag;
+      throw rpcFailure(method,errorCodes.includes(code)?code:"request_failed",response?.status);
+    }
+    const output=response.json?.output;
+    if(output===undefined||output===null)throw rpcFailure(method,"missing_output",response.status);
+    if(method==="bootstrap"){
+      if(output.status!=="ok"||typeof output.details!=="string")throw rpcFailure(method,"invalid_response",response.status);
+      try{return JSON.parse(output.details);}catch{throw rpcFailure(method,"invalid_json",response.status);}
+    }
+    return output;
+  };
+}
 function createModel({rpc,version,changed,onPolicy=()=>{}}){
   const s={saved:null,policy:null,root:"",snapshot:null,page:null,inventory:null,inventoryPage:null,history:[],result:null,extended:null,
-    indicator:null,selected:new Set(),busy:false,error:"",confirm:null,notice:false,listOpen:false,advanced:false,inventoryOpen:false,update:null};
+    indicator:null,selected:new Set(),busy:false,ready:false,error:"",diagnostic:"",confirm:null,notice:false,listOpen:false,advanced:false,inventoryOpen:false,update:null};
   let disposed=false,polling=false,epoch=0;
   const dirty=()=>!!s.saved&&JSON.stringify(s.policy)!==JSON.stringify(s.saved);
   const canSelect=()=>!disposed&&!s.busy&&!dirty()&&!!s.snapshot?.id&&s.snapshot.matchesSaved===true;
   const redraw=()=>{if(!disposed)changed();};
-  const clear=()=>{s.selected.clear();s.confirm=null;};
+  const clear=()=>{s.selected=new Set();s.confirm=null;};
   async function fetchPage(offset){
     if(!s.snapshot?.id||!s.snapshot.count){s.page=null;return;}
     const id=s.snapshot.id;
@@ -33,39 +60,54 @@ function createModel({rpc,version,changed,onPolicy=()=>{}}){
     if(s.listOpen&&next.count&&!s.page)await fetchPage(0);
   }
   async function load(){
-    const protocol=await rpc("protocol",{});
-    if(protocol.version!==version)throw Error("restart");
-    s.root=protocol.root;
-    s.saved=await rpc("settings",{});s.policy={...s.saved};onPolicy(s.policy);clear();
-    s.history=await rpc("history",{});await candidates();
-    s.inventory=await rpc("storageSummary",{});
-    if(s.inventoryOpen&&s.inventory.id)await inventoryPage(0);
+    const initial=await rpc("bootstrap",{});
+    if(initial?.revision!==2||initial?.protocol?.version!==version){
+      const error=Error("restart");error.diagnostic="bootstrap / version_mismatch";throw error;
+    }
+    if(!valid(initial.settings)||!Array.isArray(initial.history)||!initial.candidates||!initial.inventory||!initial.indicator){
+      throw rpcFailure("bootstrap","invalid_state");
+    }
+    const policy={...initial.settings};
+    try{onPolicy(policy);}catch{throw rpcFailure("bootstrap","editor_initialization");}
+    s.root=initial.protocol.root;s.saved=initial.settings;s.policy=policy;
+    s.history=initial.history;s.snapshot=initial.candidates;s.inventory=initial.inventory;s.indicator=initial.indicator;
+    s.page=null;s.inventoryPage=null;clear();s.ready=true;
   }
   async function inventoryPage(offset){
     if(!s.inventory?.id)return;
     s.inventoryPage=await rpc("storagePage",{snapshotId:s.inventory.id,offset});
   }
   async function indicator(){try{s.indicator=await rpc("indicator",{});}catch{s.indicator=null;}}
-  async function run(fn){
+  async function run(fn,refreshIndicator=true){
     if(disposed||s.busy)return false;
-    epoch++;s.busy=true;s.error="";redraw();
-    try{await fn();await indicator();return true;}
-    catch(e){s.error=e?.message==="restart"?"restart":"common.requestFailed";clear();return false;}
+    epoch++;s.busy=true;s.error="";s.diagnostic="";redraw();
+    try{await fn();if(refreshIndicator)await indicator();return true;}
+    catch(e){s.error=e?.message==="restart"?"restart":"common.requestFailed";s.diagnostic=e?.diagnostic||"interface / operation_failed";clear();return false;}
     finally{s.busy=false;redraw();}
   }
-  async function poll(){
+  async function poll(manual=false){
     if(disposed||s.busy||polling)return;
     polling=true;const start=epoch;
     const current=()=>!disposed&&!s.busy&&epoch===start;
     try{
       const indicatorState=await rpc("indicator",{});
       if(!current())return;
-      s.indicator=indicatorState;redraw();
+      s.indicator=indicatorState;
       if(s.saved){
         const next=await rpc("candidates",{});
-        if(current()&&s.snapshot?.id!==next.id)await run(async()=>{await candidates();s.history=await rpc("history",{});});
+        if(current()){
+          const rotated=s.snapshot?.id!==next.id;
+          const history=rotated?await rpc("history",{}):s.history;
+          const page=s.listOpen&&next.id&&next.count&&(rotated||!s.page)?await rpc("candidatePage",{snapshotId:next.id,offset:0}):null;
+          if(!current())return;
+          if(rotated){s.notice=s.selected.size>0;clear();s.page=null;}
+          s.snapshot=next;s.history=history;
+          if(page?.snapshotId===next.id)s.page=page;
+          if(manual||s.diagnostic.startsWith("poll / ")){s.error="";s.diagnostic="";}
+          redraw();
+        }
       }
-    }catch{if(current()){s.indicator=null;clear();s.snapshot=null;s.page=null;redraw();}}
+    }catch(e){if(current()){s.indicator=null;clear();s.snapshot=null;s.page=null;s.error="common.requestFailed";s.diagnostic="poll / "+(e?.diagnostic||"interface");redraw();}}
     finally{polling=false;}
   }
   function edit(k,v){
@@ -109,7 +151,7 @@ function createModel({rpc,version,changed,onPolicy=()=>{}}){
   }
   return {s,dirty,canSelect,valid:()=>valid(s.policy),edit,cancel,select,selectPage,setConfirm,extend,clean,poll,
     clear:()=>{clear();redraw();},
-    load:()=>run(load),
+    load:()=>run(load,false),
     save:()=>!s.busy&&valid(s.policy)&&dirty()?run(async()=>{s.saved=await rpc("save",s.policy);s.policy={...s.saved};onPolicy(s.policy);clear();await candidates();}):false,
     preview:()=>!s.busy&&valid(s.policy)?run(async()=>{s.result=await rpc("preview",s.policy);s.listOpen=true;await candidates();s.history=await rpc("history",{});}):false,
     scan:()=>run(async()=>{s.inventory=await rpc("analyze",{});s.inventoryOpen=true;s.advanced=true;await inventoryPage(0);}),
@@ -123,4 +165,4 @@ function createModel({rpc,version,changed,onPolicy=()=>{}}){
     dispose:()=>{disposed=true;clear();}
   };
 }
-module.exports={createModel,valid,display,stored,numeric,flags};
+module.exports={createModel,createRpc,valid,display,stored,numeric,flags};

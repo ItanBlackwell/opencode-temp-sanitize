@@ -63,6 +63,16 @@ try {
   assert.equal(reportedStat.dev,expectedStat.dev);
   assert.equal(reportedStat.ino,expectedStat.ino);
   assert.deepEqual(await invoke("settings",{}),policy);
+  if(native){
+    const initial=await invoke("bootstrap",{});
+    assert.equal(initial.status,"ok");
+    const payload=JSON.parse(initial.details);
+    assert.equal(payload.revision,2);assert.deepEqual(payload.protocol,protocol);
+    assert.deepEqual(payload.settings,policy);assert.ok(Array.isArray(payload.history));
+    assert.ok(payload.candidates);assert.ok(payload.inventory);assert.ok(payload.indicator);
+    const unauthorized=await handlers.bootstrap({token:"0".repeat(64)},{error:(type,message,data)=>({type,message,data})});
+    assert.equal(unauthorized.type,"bridge_unauthorized");
+  }
   // Let the immediate scan-only scheduled pass finish before other mutations.
   for(let i=0;i<100&&!(await invoke("candidates",{})).id;i++)await new Promise(resolve=>setTimeout(resolve,20));
   assert.ok((await invoke("candidates",{})).id);
