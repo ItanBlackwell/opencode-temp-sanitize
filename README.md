@@ -20,7 +20,7 @@ OpenCode agents can create large amounts of temporary data in a shared `opencode
 
 ## Requirements and installation
 
-- OpenCode 2.2 or later with the experimental GUI and plugin RPC APIs for the full Desktop experience.
+- OpenCode Desktop 2.6.0 uses the native Rune GUI (contract 1.21). The portable package retains the legacy Electron GUI for earlier Desktop versions with the experimental GUI and RPC APIs. Native placement targets Sidebar.
 - Windows is the supported portable installer target. The server-side JavaScript is intended to be cross-platform; the Windows installer and Desktop updater do not run on Linux or macOS.
 - For source builds, Node.js 24 is recommended (package minimum: 22.12) and Python 3 is required to create the portable ZIP.
 
@@ -28,16 +28,16 @@ OpenCode agents can create large amounts of temporary data in a shared `opencode
 
 1. Download `Temp-Sanitize-Portable-<version>.zip` from [Releases](https://github.com/ItanBlackwell/opencode-temp-sanitize/releases). If no stable release has been published yet, open a successful [Portable test build](https://github.com/ItanBlackwell/opencode-temp-sanitize/actions/workflows/portable-ci.yml) and download its `Temp-Sanitize-test-build` artifact. The artifact contains the portable ZIP and `SHA256SUMS.txt`.
 2. Optionally verify the portable ZIP against the supplied SHA-256 checksum.
-3. Extract the portable ZIP, then run `Install.cmd` inside the extracted `Temp-Sanitize` directory.
+3. For Desktop 2.6.0, start Desktop once to create its Rune profile, then fully quit Desktop and its server. Extract the portable ZIP, then run `Install.cmd` inside the extracted `Temp-Sanitize` directory.
 4. Restart OpenCode Desktop, including its server process if necessary.
-5. Open **Settings → Temporary Files** (translated according to your interface language).
+5. On 2.6.0, enable Temp Sanitize under Settings → Extensions → Plugins and approve server-write if requested. Select the Sidebar layout. Open **Settings → Temporary Files** (translated according to your interface language).
 
 The installer places the bundled plugin under `%USERPROFILE%\.config\opencode\plugins\opencode-temp-sanitize`, or under `OPENCODE_CONFIG_DIR\plugins\opencode-temp-sanitize` if that environment variable is configured. No separate Node.js dependency installation is required for the portable package. Remove any older explicit reference to this plugin in `opencode.json` or `opencode.jsonc` to avoid loading it twice.
 
 To verify a downloaded ZIP in PowerShell:
 
 ```powershell
-Get-FileHash .\Temp-Sanitize-Portable-0.3.12.zip -Algorithm SHA256
+Get-FileHash .\Temp-Sanitize-Portable-0.3.13.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -51,6 +51,29 @@ Compare the computed hash with the entry for the same ZIP filename.
 | `Rollback.cmd` | Restore the latest saved installation payload. |
 
 These commands do not stop OpenCode. Close the application and retry if Windows reports locked files. Restart after installation, update, rollback, or removal.
+
+### Native Desktop 2.6.0 migration (test build)
+
+The portable installer detects the Rune profile and replaces the previous
+server package in place (rather than installing a second cleanup manager).
+The native GUI lives under `%APPDATA%\rune-opencode.stable\plugins\temp-sanitize`.
+The server folder continues to use the existing plugin identity. Native
+server config follows OPENCODE_CONFIG_DIR, XDG_CONFIG_HOME/opencode, then
+USERPROFILE/.config/opencode. The installer creates an installation-specific
+local RPC pairing and never changes OpenCode credentials or settings.
+Existing cleanup settings and previous plugin files are preserved.
+
+Use `Install.cmd -Interface Rune -Channel Stable` to explicitly select
+the native profile, or `Install.cmd -Interface Legacy` for an older app.
+Dev, Beta and Debug channels are also selectable. Uninstall the native
+installation using the extracted package's `Uninstall.cmd` with the same
+channel. If a directory contains unrecognized files, installation stops
+without replacing it. Native recovery copies are preserved; automatic
+native rollback and automatic update installation are not yet supported.
+Check updates from the native settings page and install a trusted portable
+ZIP manually. The legacy updater/rollback continue to work with legacy
+installations only. Native layout and loading must still be confirmed
+on an actual OpenCode Desktop 2.6.0 installation.
 
 ### Build and install from source
 
@@ -71,7 +94,7 @@ For a local source installation, use the absolute path to the built repository i
 }
 ```
 
-Use the correct path for your machine and keep any existing plugin entries. The repository must contain the built `dist/gui-experimental.cjs` for Desktop settings. Do not install the old upstream npm release expecting the extended features documented here; this fork is distributed as a portable package or built from source.
+Use the correct path for your machine and keep any existing plugin entries. The source registration example is for the legacy Desktop only; use the portable installer for the paired Rune native GUI. The repository must contain the built `dist/gui-experimental.cjs` for legacy Desktop settings. Do not install the old upstream npm release expecting the extended features documented here; this fork is distributed as a portable package or built from source.
 
 ## Using Temp Sanitize
 
@@ -115,7 +138,7 @@ Hover over the icon to see the number of files and their total logical size. Cli
 
 The indicator uses a small status-only RPC every five seconds, with additional refreshes after relevant user actions. It does not scan the disk, load the full candidate list, or create a persistent cache. It hides when the conditions are no longer met.
 
-When Usage Dashboard is installed, Temp Sanitize attempts to align after its indicator and the docked native OpenCode update control without changing their nodes or styles. If the sidebar is too narrow, it uses a separate row where possible or hides when the layout cannot be safely identified. The integration uses current Desktop DOM slots rather than a guaranteed public placement API, so compatibility must be checked after OpenCode layout changes.
+In Rune, the native Sidebar footer slot is independent of Usage Dashboard and uses a later slot order; no native DOM is patched. The indicator retains its original visibility policy. In the legacy GUI, when Usage Dashboard is installed, Temp Sanitize attempts to align after its indicator and the docked native OpenCode update control without changing their nodes or styles. If the sidebar is too narrow, it uses a separate row where possible or hides when the layout cannot be safely identified. The integration uses current Desktop DOM slots rather than a guaranteed public placement API, so compatibility must be checked after OpenCode layout changes.
 
 ### Storage Overview
 
@@ -184,11 +207,11 @@ The plugin does not install a separate service or keep historical scan databases
 
 The Desktop **Updates** section supports Notify (default, daily checks), Automatic (install a newer stable release), and Manual (check on demand). The **Check** button can also be used on demand.
 
-The updater checks stable GitHub Releases from `ItanBlackwell/opencode-temp-sanitize`. It expects a matching versioned portable ZIP and `SHA256SUMS.txt`, validates the asset metadata, and verifies the archive before installing through the existing local updater script. CI artifacts and source tags without release assets are not installed automatically.
+On Rune, the settings page can manually check and open the stable release page; install the new ZIP manually. The legacy updater checks stable GitHub Releases from `ItanBlackwell/opencode-temp-sanitize`. It expects a matching versioned portable ZIP and `SHA256SUMS.txt`, validates the asset metadata, and verifies the archive before installing through the existing local updater script. CI artifacts and source tags without release assets are not installed automatically.
 
 If the repository has no published stable release, the update checker displays **No published stable release**, rather than treating that condition as a failed network request. Actual failures include a short diagnostic code such as `HTTP 403`, `NETWORK`, `IPC`, or `INVALID_ASSETS`.
 
-Installation and rollback preserve the cleanup settings. Replacements are atomic per file, not across the entire package; the installer attempts to restore affected files if replacement fails. A restart is required to synchronize the GUI and server versions. Cleanup actions are version-gated.
+Legacy installation and rollback preserve the cleanup settings. Replacements are atomic per file, not across the entire package; the installer attempts to restore affected files if replacement fails. A restart is required to synchronize the GUI and server versions. Cleanup actions are version-gated.
 
 ## Troubleshooting
 

@@ -3,6 +3,7 @@ param([switch]$NonInteractive,[string]$ExpectedVersion='')
 try {
   $target=Join-Path (Get-Root) 'plugins\opencode-temp-sanitize'
   $current=Assert-Identity $target
+  if($current.tempSanitizeInterface -eq "Rune"){throw "Native updates require the new portable ZIP and Install.cmd."}
   [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12
   $release=Invoke-RestMethod -Uri 'https://api.github.com/repos/ItanBlackwell/opencode-temp-sanitize/releases/latest' -Headers @{'User-Agent'='Temp-Sanitize-Updater'}
   if($release.draft -or $release.prerelease -or $release.tag_name -notmatch '^v(\d+\.\d+\.\d+)$'){throw 'No supported stable release'}

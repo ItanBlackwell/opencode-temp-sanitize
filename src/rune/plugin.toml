@@ -1,0 +1,7 @@
+id = "temp-sanitize"
+name = "Temp Sanitize"
+version = "0.3.13"
+contract = "1.21"
+description = "Manage temporary files and retention in OpenCode Desktop."
+entry = "init.js"
+capabilities = ["server-write"]
