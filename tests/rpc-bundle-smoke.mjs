@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import {realpathSync} from "node:fs";
+import {randomBytes} from "node:crypto";
 import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "sanitize-rpc-smoke-"));
 let cleanup;
+const native=process.argv.includes("--native");
+const token=randomBytes(32).toString("hex");
 try {
   const tmp = path.join(root,"tmp");
   const config = path.join(root,"config");
@@ -18,7 +21,16 @@ try {
   const policy={enabled:false,showIndicator:true,retentionDays:7,intervalMinutes:60,maxBytes:2147483648,maxFiles:100000,legacy:false};
   const {showIndicator,...oldPolicy}=policy;
   await fs.writeFile(path.join(config,"opencode-temp-sanitize","settings.json"),JSON.stringify({...oldPolicy,enabled:true,dryRun:true}));
-  const plugin=(await import(pathToFileURL(path.resolve("dist/server.mjs")).href)).default;
+  let entry=path.resolve("dist/server.mjs");
+  if(native){
+    // Test the actual native bundle without creating a token in the release tree.
+    const folder=path.join(root,"native");
+    await fs.mkdir(path.join(folder,"dist"),{recursive:true});
+    entry=path.join(folder,"dist","native-server.mjs");
+    await fs.copyFile("dist/native-server.mjs",entry);
+    await fs.writeFile(path.join(folder,"bridge-token.json"),JSON.stringify({token}));
+  }
+  const plugin=(await import(pathToFileURL(entry).href)).default;
   const metadata=JSON.parse(await fs.readFile("package.json","utf8"));
   let handlers, definition;
   cleanup=await plugin.setup({
@@ -27,9 +39,16 @@ try {
     shell:{hook:async()=>({dispose:async()=>{}})},
     rpc:{register:async(d,h)=>{definition=d;handlers=h;return {dispose:async()=>{}}}},
   });
-  assert.equal(definition.id,"temp-sanitize");
+  assert.equal(definition.id,native?"temp-sanitize-native":"temp-sanitize");
+  if(native){
+    for(const [name,method] of Object.entries(definition.methods)){
+      assert.ok(method.input.required.includes("token"),name);
+      await assert.rejects(handlers[name]({token:"0".repeat(64)}),/unauthorized/);
+    }
+  }
+  const authorized=input=>native?{...input,token}:input;
   const invoke=async(name,input)=>{
-    const promise=handlers[name](input,{error:(type,message,data)=>({type,message,data})});
+    const promise=handlers[name](authorized(input),{error:(type,message,data)=>({type,message,data})});
     assert.equal(typeof promise.then,"function",name+" must return Promise");
     const result=await promise;
     assert.notEqual(result?.type,"operation_failed",name+" failed");
@@ -44,6 +63,16 @@ try {
   assert.equal(reportedStat.dev,expectedStat.dev);
   assert.equal(reportedStat.ino,expectedStat.ino);
   assert.deepEqual(await invoke("settings",{}),policy);
+  if(native){
+    const initial=await invoke("bootstrap",{});
+    assert.equal(initial.status,"ok");
+    const payload=JSON.parse(initial.details);
+    assert.equal(payload.revision,2);assert.deepEqual(payload.protocol,protocol);
+    assert.deepEqual(payload.settings,policy);assert.ok(Array.isArray(payload.history));
+    assert.ok(payload.candidates);assert.ok(payload.inventory);assert.ok(payload.indicator);
+    const unauthorized=await handlers.bootstrap({token:"0".repeat(64)},{error:(type,message,data)=>({type,message,data})});
+    assert.equal(unauthorized.type,"bridge_unauthorized");
+  }
   // Let the immediate scan-only scheduled pass finish before other mutations.
   for(let i=0;i<100&&!(await invoke("candidates",{})).id;i++)await new Promise(resolve=>setTimeout(resolve,20));
   assert.ok((await invoke("candidates",{})).id);
@@ -84,12 +113,12 @@ try {
   const candidatePage=await invoke("candidatePage",{snapshotId:draftSummary.id,offset:0});
   assert.equal(candidatePage.items.length,1);
   assert.equal(candidatePage.items[0].bytes,128);
-  const denied=await handlers.cleanSelected({confirmed:true,snapshotId:draftSummary.id,ids:[0]},{error:(type,message,data)=>({type,message,data})});
+  const denied=await handlers.cleanSelected(authorized({confirmed:true,snapshotId:draftSummary.id,ids:[0]}),{error:(type,message,data)=>({type,message,data})});
   assert.equal(denied.type,"operation_failed");
   const normal=await invoke("preview",saved);
   assert.equal(normal.dryRun,true);
   assert.equal(normal.candidates,0);
-  const invalid=await handlers.preview({...saved,retentionDays:0},{error:(type,message,data)=>({type,message,data})});
+  const invalid=await handlers.preview(authorized({...saved,retentionDays:0}),{error:(type,message,data)=>({type,message,data})});
   assert.equal(invalid.type,"operation_failed");
   const manual=await invoke("clean",{confirmed:true});
   assert.equal((await invoke("storageSummary",{})).id,"");
@@ -119,7 +148,7 @@ try {
   assert.equal(selected.files,1);
   assert.deepEqual(await invoke("indicator",{}),{visible:false,count:0,bytes:0});
   await assert.rejects(fs.stat(candidate),{code:"ENOENT"});
-  console.log("Packaged server RPC smoke passed");
+  console.log(native?"Packaged native RPC smoke passed":"Packaged legacy RPC smoke passed");
 } finally {
   await cleanup?.();
   await fs.rm(root,{recursive:true,force:true});

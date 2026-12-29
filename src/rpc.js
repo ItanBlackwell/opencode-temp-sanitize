@@ -25,7 +25,7 @@ const summary = object({id:string,time:string,count,bytes:count,errors:count,leg
 const candidate = object({id:count,path:string,bytes:count,modifiedAt:string,lastUsedAt:string,canExtend:boolean});
 const page = object({snapshotId:string,offset:count,items:{type:"array",items:candidate,maxItems:50}});
 const method = (input, output) => ({input, output, errors:{operation_failed:object({method:string})}});
-export const Sanitize = Rpc.define({
+export const rpcDefinition = {
   id:"temp-sanitize",
   methods:{
     protocol:method(empty,object({version:string,root:string})),
@@ -44,4 +44,5 @@ export const Sanitize = Rpc.define({
     cleanSelected:method(object({confirmed:{type:"boolean",const:true},snapshotId:string,ids:{type:"array",items:count,minItems:1,maxItems:500,uniqueItems:true}}),record),
   },
   events:{},
-});
+};
+export const Sanitize = Rpc.define(rpcDefinition);

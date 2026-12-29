@@ -9,15 +9,14 @@ import path from "node:path";
 import { projectSlug, rewriteTmpHint } from "./src/project-tmp.js";
 import { acquireManager } from "./src/manager.js";
 import { Sanitize } from "./src/rpc.js";
+import { protectRpc } from "./src/rune-bridge.js";
 import metadata from "./package.json" with { type: "json" };
 
 // Bound recurring diagnostics per server process, not per session or project.
 let warnedPrompt=false,loggedRegistration=false;
 const warnedMethods=new Set();
 
-export default {
-  id: "temp-sanitize",
-  async setup(ctx) {
+export async function setupServer(ctx, token) {
     // Core creates this directory before plugins load, so realpath must succeed;
     // core advertises the realpath'd form in the prompt.
     const tempRoot = path.join(os.tmpdir(), "opencode");
@@ -88,7 +87,8 @@ export default {
         },
       ]));
       if (!ctx.rpc?.register) throw new Error("Temp Sanitize requires the OpenCode server RPC API");
-      registration = await ctx.rpc.register(Sanitize, asyncHandlers);
+      const rpc = token === undefined ? {definition:Sanitize,handlers:asyncHandlers} : protectRpc(token, asyncHandlers, metadata.version);
+      registration = await ctx.rpc.register(rpc.definition, rpc.handlers);
       if(!loggedRegistration){loggedRegistration=true;console.info("[temp-sanitize] RPC registered", metadata.version);}
     } catch (error) {
       try{await release?.();}finally{fs.rmSync(lease,{force:true});}
@@ -98,5 +98,6 @@ export default {
       try { await registration?.dispose?.(); }
       finally { try { await release(); } finally { fs.rmSync(lease, {force:true}); } }
     };
-  },
-};
+}
+
+export default { id:"temp-sanitize", setup:ctx=>setupServer(ctx) };

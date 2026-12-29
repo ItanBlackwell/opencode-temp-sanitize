@@ -195,7 +195,8 @@ function Install-Payload([string]$Source,[string]$ExpectedCurrent='') {
     if(!(Test-Path -LiteralPath $target)){
       Move-Item -LiteralPath $stage -Destination $target
     }else{
-      $null=Assert-Identity $target
+      $installed=Assert-Identity $target
+      if($installed.tempSanitizeInterface -eq "Rune"){throw "Uninstall the Rune package before installing Legacy."}
       $backupId=[Guid]::NewGuid().ToString('N')
       $backup=Join-Path $store ('backup-'+$backupId)
       $backupStage=Join-Path $store ('backup-stage-'+$backupId)
@@ -255,7 +256,8 @@ function Uninstall-Payload {
     Cancel-LegacyPending $store
     $target=Join-Path (Get-Root) 'plugins\opencode-temp-sanitize'
     if(!(Test-Path -LiteralPath $target)){Write-Host 'Not installed';return}
-    $null=Assert-Identity $target
+    $installed=Assert-Identity $target
+    if($installed.tempSanitizeInterface -eq "Rune"){throw "Use the extracted native portable uninstaller."}
     $backup=Join-Path $store ('backup-'+[Guid]::NewGuid().ToString('N'))
     Move-Item -LiteralPath $target -Destination $backup
     try{Trim-InstallStore $store -Backups}catch{Write-Verbose 'Maintenance deferred'}
