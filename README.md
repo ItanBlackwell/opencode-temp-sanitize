@@ -50,9 +50,9 @@ Compare the computed hash with the entry for the same ZIP filename.
 | `Uninstall.cmd` | Remove the plugin from discovery while retaining settings and a recovery copy. |
 | `Rollback.cmd` | Restore the latest saved installation payload. |
 
-These commands do not stop OpenCode. Close the application and retry if Windows reports locked files. Restart after installation, update, rollback, or removal.
+These commands do not stop OpenCode. Finish active agent tasks and close Desktop before installation. In OpenCode 2.6.0 the background server may remain running: use `opencode service stop` and `opencode service status` in PowerShell if the CLI is available. If Windows reports Access denied while moving the plugin directory, stop the background server and retry; if necessary restart Windows and install before opening OpenCode. Do not manually delete the existing plugin directory. Restart after installation, update, rollback, or removal.
 
-### Native Desktop 2.6.0 migration (test build)
+### Native Desktop 2.6.0 migration
 
 The portable installer detects the Rune profile and replaces the previous
 server package in place (rather than installing a second cleanup manager).
@@ -72,8 +72,9 @@ without replacing it. Native recovery copies are preserved; automatic
 native rollback and automatic update installation are not yet supported.
 Check updates from the native settings page and install a trusted portable
 ZIP manually. The legacy updater/rollback continue to work with legacy
-installations only. Native layout and loading must still be confirmed
-on an actual OpenCode Desktop 2.6.0 installation.
+installations only. The native server bridge has been verified against the real
+OpenCode 2.6.0 server on Linux and Windows; automated tests do not exercise
+the actual Desktop graphical interface.
 
 ### Build and install from source
 
